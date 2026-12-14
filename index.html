@@ -1,0 +1,293 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>詩律約束求解 Poetry Meter Solver</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#17121f;color:#f1eaff}
+header{padding:22px 18px 8px;max-width:1180px;margin:auto}h1{margin:0;font-size:clamp(24px,5vw,40px)}h1 span{color:#c4b5fd;font-size:.55em;display:block;letter-spacing:.08em}
+.sub{color:#bdb0d9;line-height:1.65}main{max-width:1180px;margin:auto;padding:12px 18px 30px;display:grid;grid-template-columns:.85fr 1.2fr;gap:16px}
+@media(max-width:860px){main{grid-template-columns:1fr}}
+.card{background:#211830;border:1px solid #45335f;border-radius:16px;padding:16px;box-shadow:0 8px 30px #0007}
+label{font-size:13px;color:#bdb0d9;display:block;margin:10px 0 4px}input,select{width:100%;padding:9px;border-radius:9px;border:1px solid #5b477a;background:#150f20;color:#fff}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+button{padding:10px 14px;border:0;border-radius:999px;background:#a78bfa;color:#1d1033;font-weight:700;cursor:pointer}button.alt{background:#2e2145;color:#f1eaff;border:1px solid #5b477a}
+.poem{background:linear-gradient(160deg,#2a1e40,#1a1228);border:1px solid #5b477a;border-radius:14px;padding:20px;min-height:180px}
+.line{font-family:Georgia,"Times New Roman",serif;font-size:clamp(17px,3.4vw,23px);margin:14px 0 2px;line-height:1.35}
+.scan{font-family:ui-monospace,monospace;color:#c4b5fd;font-size:13px;letter-spacing:.12em}
+.tag{display:inline-block;background:#2e2145;padding:2px 8px;border-radius:99px;font-size:12px;margin:2px 4px 2px 0;color:#d8ccff}
+small{color:#a493c4;line-height:1.55}canvas{width:100%;height:auto;background:#150f20;border-radius:12px;display:block;margin-top:12px}
+.stat{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}.stat div{background:#150f20;border-radius:10px;padding:10px;text-align:center}.stat b{font-size:19px;display:block;color:#c4b5fd}
+.check{display:flex;gap:8px;align-items:center;margin-top:12px}.check input{width:auto}
+footer{max-width:1180px;margin:auto;padding:0 18px 28px;color:#8d7cae;font-size:13px;line-height:1.7}
+</style></head><body>
+<header><h1>詩律約束求解 <span>POETRY METER SOLVER</span></h1>
+<p class="sub">文法展開（grammar expansion）以詞性模板產生候選句型，動態規劃（DP）在詞彙表上求解同時滿足<b>音節數、重音格律（meter）、押韻（rhyme）</b>三重約束的最佳詩行，並可組裝 ABAB／AABB／ABBA 韻式詩節。詞彙為英文範例詞庫（示意），重音與韻腳為教學標註。</p></header>
+<main>
+<section class="card">
+<div class="row"><div><label>格律 Meter</label><select id="meter">
+<option value="iambic">抑揚格 Iambic ˘ ´</option><option value="trochaic">揚抑格 Trochaic ´ ˘</option>
+<option value="anapestic">抑抑揚格 Anapestic ˘ ˘ ´</option><option value="dactylic">揚抑抑格 Dactylic ´ ˘ ˘</option>
+<option value="free">自由格律 Free</option></select></div>
+<div><label>每行音節數 <span id="sylVal">8</span></label><input id="syllables" type="range" min="5" max="12" value="8"></div></div>
+<div class="row"><div><label>韻式 Rhyme scheme</label><select id="scheme">
+<option>ABAB</option><option>AABB</option><option>ABBA</option><option>AAAA</option></select></div>
+<div><label>主題 Theme（加分）</label><select id="theme">
+<option value="night">夜與月</option><option value="sea">海洋</option><option value="nature">自然</option><option value="love">愛與心</option><option value="">無主題</option></select></div></div>
+<div class="row"><div><label>句型模板（單行模式）</label><select id="template"><option value="-1">自動（全部模板取最佳）</option></select></div>
+<div><label>指定韻腳（單行模式）</label><select id="rhyme"><option value="">不限</option></select></div></div>
+<label class="check"><input type="checkbox" id="strict" checked> 嚴格格律（重音必須完全符合；取消則以扣分容許破格）</label>
+<div class="btns"><button id="btnStanza">生成詩節（4 行）</button><button id="btnLine" class="alt">生成單行</button></div>
+<div class="stat"><div><b id="stLex">—</b>詞彙量</div><div><b id="stCount">—</b>合法單行數*</div><div><b id="stScore">—</b>最佳分數</div></div>
+<p><small>* 以目前音節／格律／韻腳設定，在全部模板上以 DP 計數的合法詩行總數（嚴格模式）。DP 狀態 =（模板位置、已用音節、上一個詞），轉移 = 放入一個詞性相符的詞；終止條件檢查音節總數與行尾韻腳。</small></p>
+<canvas id="cv" width="520" height="150" aria-label="重音視覺化"></canvas>
+</section>
+<section class="card"><h2 style="margin-top:0">詩節</h2><div class="poem" id="poem"></div>
+<div id="meta" style="margin-top:12px"></div>
+<h2>運作原理</h2>
+<p><small>1) <b>文法展開</b>：模板如 DET ADJ NOUN VERB NOUN，每個詞性槽位展開為該類全部詞彙，組合數為各槽位詞彙量之積（可達數億），無法逐一枚舉。<br>
+2) <b>DP 求解</b>：狀態（位置、已用音節、上一詞）記憶化遞迴，只保留每個狀態的最佳後續，複雜度約 O(模板長 × 音節 × 詞彙量)。<br>
+3) <b>約束</b>：音節總和須恰等於目標；每個詞的重音型須與格律在該偏移處吻合（嚴格模式）；行尾詞的韻腳鍵須等於指定韻腳；詩節模式再要求同字母行共用韻腳、行尾詞互不重複。<br>
+4) <b>目標函數</b>：主題詞加分、詞彙美感分、避免重複用詞，取總分最高者。</small></p>
+</section></main>
+<footer>免責聲明：本網站為非營利教育用途之教學模型，詞庫、重音與韻腳標註為示意範例，不代表完整英文詩律學；生成詩句為演算法範例。資料僅在本機瀏覽器運算，不上傳。</footer>
+<script>
+"use strict";
+/* Lexicon entry: word:syllables:stressPattern:rhymeKey  (stress 1=重音 0=輕音) */
+var RAW={
+DET:"the:1:0:,a:1:0:,my:1:0:,her:1:0:,his:1:0:,this:1:1:,that:1:1:,each:1:1:,one:1:1:",
+PRON:"she:1:0:,he:1:0:",
+PREP:"through:1:0:,by:1:0:,in:1:0:,on:1:0:,to:1:0:,from:1:0:,with:1:0:,beneath:2:01:,above:2:01:,below:2:01:,across:2:01:,within:2:01:,beyond:2:01:,under:2:10:,over:2:10:,after:2:10:",
+ADJ:"bright:1:1:,soft:1:1:,dark:1:1:,pale:1:1:,wild:1:1:,still:1:1:,deep:1:1:,fair:1:1:,swift:1:1:,lone:1:1:,cold:1:1:,warm:1:1:,sweet:1:1:,vast:1:1:,dim:1:1:,glad:1:1:,silent:2:10:,golden:2:10:,silver:2:10:,gentle:2:10:,lonely:2:10:,hollow:2:10:,distant:2:10:,endless:2:10:,weary:2:10:,tender:2:10:,amber:2:10:,velvet:2:10:,crystal:2:10:,autumn:2:10:,winter:2:10:,summer:2:10:,serene:2:01:,alone:2:01:,awake:2:01:,divine:2:01:,remote:2:01:,beautiful:3:100:,wandering:3:100:,luminous:3:100:,forgotten:3:010:,eternal:3:010:",
+NOUN:"light:1:1:ight,night:1:1:ight,flight:1:1:ight,day:1:1:ay,way:1:1:ay,ray:1:1:ay,sea:1:1:ee,tree:1:1:ee,key:1:1:ee,moon:1:1:oon,tune:1:1:oon,star:1:1:ar,shore:1:1:ore,door:1:1:ore,snow:1:1:ow,glow:1:1:ow,rain:1:1:ain,pain:1:1:ain,plain:1:1:ain,air:1:1:air,gold:1:1:old,heart:1:1:eart,part:1:1:eart,time:1:1:ime,rhyme:1:1:ime,song:1:1:ong,leaf:1:1:eaf,bird:1:1:ird,word:1:1:ird,wind:1:1:ind,mind:1:1:ind,place:1:1:ace,grace:1:1:ace,face:1:1:ace,rest:1:1:est,nest:1:1:est,west:1:1:est,town:1:1:own,crown:1:1:own,lake:1:1:ake,dream:1:1:eam,stone:1:1:one,wave:1:1:ave,sky:1:1:y,hill:1:1:ill,field:1:1:ield,dawn:1:1:awn,cloud:1:1:oud,flame:1:1:ame,rose:1:1:ose,river:2:10:iver,ocean:2:10:ocean,mountain:2:10:ountain,valley:2:10:alley,forest:2:10:orest,meadow:2:10:eadow,harbor:2:10:arbor,garden:2:10:arden,moonlight:2:10:ight,starlight:2:10:ight,sunrise:2:10:ise,twilight:2:10:ight,delight:2:01:ight,tonight:2:01:ight,lagoon:2:01:oon,desire:2:01:ire,embrace:2:01:ace,return:2:01:urn,alone:2:01:one",
+VERB:"sings:1:1:ings,falls:1:1:alls,glows:1:1:ows,drifts:1:1:ifts,calls:1:1:alls,waits:1:1:aits,shines:1:1:ines,flows:1:1:ows,dreams:1:1:eams,wakes:1:1:akes,sleeps:1:1:eeps,turns:1:1:urns,burns:1:1:urns,soars:1:1:oars,fades:1:1:ades,grows:1:1:ows,weeps:1:1:eeps,laughs:1:1:affs,wanders:2:10:anders,whispers:2:10:ispers,shimmers:2:10:immers,lingers:2:10:ingers,trembles:2:10:embles,gathers:2:10:athers,follows:2:10:ollows,dances:2:10:ances,returns:2:01:urns,behold:2:01:old,descend:2:01:end,ascend:2:01:end,remembers:3:010:embers,forgets:2:01:ets",
+ADV:"now:1:1:ow,then:1:1:en,here:1:1:ere,far:1:1:ar,soon:1:1:oon,late:1:1:ate,home:1:1:ome,softly:2:10:oftly,gently:2:10:ently,slowly:2:10:owly,brightly:2:10:ightly,tonight:2:01:ight,below:2:01:ow,above:2:01:ove,alone:2:01:one,afar:2:01:ar,anew:2:01:ew,away:2:01:ay,silently:3:100:ently,tenderly:3:100:erly"
+};
+var THEMES={
+ night:"moon night star moonlight starlight twilight dark dim silver silent dream sleeps tonight glow light",
+ sea:"sea shore wave ocean tide harbor lagoon sail salt wind foam deep blue shell",
+ nature:"tree leaf bird river mountain valley forest meadow garden rain snow dawn field hill sky cloud",
+ love:"heart desire embrace rose tender sweet kiss longing soul dear grace face"
+};
+var THEME_SETS={};Object.keys(THEMES).forEach(function(k){THEME_SETS[k]={};
+  THEMES[k].split(" ").forEach(function(w){THEME_SETS[k][w]=1})});
+function hashWord(w){var h=0;for(var i=0;i<w.length;i++)h=(h*31+w.charCodeAt(i))>>>0;return (h%100)/100}
+var LEXICON=[],BY_POS={},BY_WORD={};
+Object.keys(RAW).forEach(function(pos){BY_POS[pos]=[];
+  RAW[pos].split(",").forEach(function(s){var p=s.split(":");
+    var w={text:p[0],pos:pos,syllables:+p[1],stress:p[2],rhyme:p[3]||"",beauty:hashWord(p[0])};
+    LEXICON.push(w);BY_POS[pos].push(w);
+    (BY_WORD[p[0].toLowerCase()]=BY_WORD[p[0].toLowerCase()]||[]).push(w)})});
+var TEMPLATES=[
+ ["DET","ADJ","NOUN","VERB","NOUN"],
+ ["DET","NOUN","VERB","PREP","DET","NOUN"],
+ ["ADJ","NOUN","VERB","ADJ","NOUN"],
+ ["PRON","VERB","DET","ADJ","NOUN"],
+ ["DET","ADJ","NOUN","VERB","PREP","NOUN"],
+ ["NOUN","VERB","ADV","PREP","DET","NOUN"],
+ ["DET","NOUN","VERB","ADV"],
+ ["ADJ","NOUN","VERB","ADV"],
+ ["PRON","VERB","PREP","DET","NOUN","ADV"]
+];
+var METERS={iambic:"01",trochaic:"10",anapestic:"001",dactylic:"100",free:null};
+function meterPattern(meter,n){var unit=METERS[meter];if(!unit)return null;
+  var s="";while(s.length<n)s+=unit;return s.slice(0,n)}
+function grammarCount(template){return template.reduce(function(a,pos){return a*(BY_POS[pos]?BY_POS[pos].length:0)},1)}
+function expandGrammar(template,limit){
+  limit=limit||100;var out=[];
+  (function rec(i,acc){if(out.length>=limit)return;
+    if(i===template.length){out.push(acc.slice());return}
+    var words=BY_POS[template[i]]||[];
+    for(var k=0;k<words.length&&out.length<limit;k++){acc.push(words[k]);rec(i+1,acc);acc.pop()}})(0,[]);
+  return out;
+}
+function stressMismatch(word,pattern,offset){
+  if(!pattern)return 0;var m=0;
+  for(var i=0;i<word.stress.length;i++)if(word.stress[i]!==pattern[offset+i])m++;
+  return m;
+}
+function minMaxSyll(pos){var ws=BY_POS[pos]||[];if(!ws.length)return[0,0];
+  return[Math.min.apply(null,ws.map(function(w){return w.syllables})),
+         Math.max.apply(null,ws.map(function(w){return w.syllables}))]}
+function solveTemplate(template,opts){
+  var target=opts.syllables,pattern=meterPattern(opts.meter||"free",target);
+  var strict=opts.strict!==false,theme=opts.theme?THEME_SETS[opts.theme]:null;
+  var suffixMin=[],suffixMax=[],a=0,b=0,i;
+  for(i=template.length-1;i>=0;i--){var mm=minMaxSyll(template[i]);a+=mm[0];b+=mm[1];
+    suffixMin[i]=a;suffixMax[i]=b}
+  var memo={};
+  function rec(pos,used,prev){
+    if(pos===template.length)return used===target?{score:0,words:[]}:null;
+    if(used+suffixMin[pos]>target||used+suffixMax[pos]<target)return null;
+    var key=pos+"|"+used;
+    if(key in memo)return memo[key];
+    var best=null,words=BY_POS[template[pos]]||[],isLast=pos===template.length-1;
+    for(var k=0;k<words.length;k++){var w=words[k];
+      if(used+w.syllables>target)continue;
+      if(isLast&&opts.rhyme&&w.rhyme!==opts.rhyme)continue;
+      if(isLast&&opts.excludeFinal&&opts.excludeFinal.indexOf(w.text)>=0)continue;
+      var mm2=stressMismatch(w,pattern,used);
+      if(strict&&mm2>0)continue;
+      var rest=rec(pos+1,used+w.syllables,w.text);
+      if(!rest)continue;
+      var score=1+w.beauty+(theme&&theme[w.text.toLowerCase()]?3:0)
+        -(opts.avoidWords&&template[pos]!=="DET"&&template[pos]!=="PREP"&&opts.avoidWords.indexOf(w.text)>=0?3.2:0)-mm2*2.5+rest.score;
+      if(!best||score>best.score)best={score:score,words:[w].concat(rest.words)};
+    }
+    memo[key]=best;return best;
+  }
+  var r=rec(0,0,"");
+  if(!r)return null;
+  return finishLine(r.words,r.score,template,opts);
+}
+function finishLine(words,score,template,opts){
+  var stress=words.map(function(w){return w.stress}).join("");
+  return{words:words,text:words.map(function(w){return w.text}).join(" "),
+    syllables:words.reduce(function(a,w){return a+w.syllables},0),
+    stress:stress,rhyme:words.length?words[words.length-1].rhyme:"",
+    finalWord:words.length?words[words.length-1].text:"",
+    score:+score.toFixed(3),template:template.slice(),
+    meter:opts.meter||"free"};
+}
+function solveLine(opts){
+  opts=opts||{};opts.syllables=opts.syllables||8;
+  var templates=opts.template?[opts.template]:TEMPLATES,best=null;
+  templates.forEach(function(t){var r=solveTemplate(t,opts);
+    if(r&&(!best||r.score/r.words.length>best.score/best.words.length))best=r});
+  return best;
+}
+function countSolutions(opts){
+  opts=opts||{};var target=opts.syllables||8;
+  var pattern=meterPattern(opts.meter||"free",target),strict=opts.strict!==false;
+  var templates=opts.template?[opts.template]:TEMPLATES,total=0;
+  templates.forEach(function(template){
+    var memo={};
+    function rec(pos,used){
+      if(pos===template.length)return used===target?1:0;
+      var key=pos+"|"+used;if(key in memo)return memo[key];
+      var sum=0,words=BY_POS[template[pos]]||[],isLast=pos===template.length-1;
+      for(var k=0;k<words.length;k++){var w=words[k];
+        if(used+w.syllables>target)continue;
+        if(isLast&&opts.rhyme&&w.rhyme!==opts.rhyme)continue;
+        if(strict&&stressMismatch(w,pattern,used)>0)continue;
+        sum+=rec(pos+1,used+w.syllables);if(sum>1e12)sum=1e12}
+      memo[key]=sum;return sum;
+    }
+    total+=rec(0,0);
+  });
+  return total;
+}
+function rhymeKeys(){var s={};LEXICON.forEach(function(w){if(w.rhyme)s[w.rhyme]=(s[w.rhyme]||0)+1});
+  return Object.keys(s).sort(function(a,b){return s[b]-s[a]})}
+function solveStanza(opts){
+  opts=opts||{};var scheme=(opts.scheme||"ABAB").toUpperCase();
+  var letters=[];scheme.split("").forEach(function(c){if(letters.indexOf(c)<0)letters.push(c)});
+  // candidate rhyme keys that actually yield a line, best first
+  var cands=[];
+  rhymeKeys().forEach(function(key){
+    var line=solveLine(Object.assign({},opts,{rhyme:key}));
+    if(line)cands.push({key:key,line:line})});
+  cands.sort(function(a,b){return b.line.score-a.line.score});
+  cands=cands.slice(0,7);
+  if(cands.length<letters.length)return null;
+  var best=null;
+  function assign(li,chosen){
+    if(li===letters.length){
+      // build lines, excluding repeated final words within same rhyme
+      var usedFinal={},lines=[],total=0,usedWords=[];
+      for(var i=0;i<scheme.length;i++){var key=chosen[scheme[i]];
+        var line=solveLine(Object.assign({},opts,{rhyme:key,
+          excludeFinal:usedFinal[key]||[],avoidWords:usedWords}));
+        if(!line)return;
+        (usedFinal[key]=usedFinal[key]||[]).push(line.finalWord);
+        lines.push(line);total+=line.score;line.words.forEach(function(w){usedWords.push(w.text)})}
+      if(!best||total>best.score)
+        best={lines:lines,scheme:scheme,rhymeKeys:Object.assign({},chosen),score:+total.toFixed(3)};
+      return;
+    }
+    cands.forEach(function(c){
+      for(var k in chosen)if(chosen[k]===c.key)return;
+      chosen[letters[li]]=c.key;assign(li+1,chosen);delete chosen[letters[li]]});
+  }
+  assign(0,{});
+  return best;
+}
+function validateLine(input,opts){
+  opts=opts||{};var texts=Array.isArray(input)?input.map(function(w){return typeof w==="string"?w:w.text})
+    :String(input).trim().split(/\s+/);
+  var words=[],unknown=[];
+  texts.forEach(function(t){var cands=BY_WORD[t.toLowerCase()];
+    if(cands)words.push(cands[0]);else unknown.push(t)});
+  var syll=words.reduce(function(a,w){return a+w.syllables},0);
+  var stress=words.map(function(w){return w.stress}).join("");
+  var pattern=meterPattern(opts.meter||"free",opts.syllables||syll);
+  var mism=0;words.forEach(function(w){/* offset tracking below */});
+  var off=0;words.forEach(function(w){mism+=stressMismatch(w,pattern,off);off+=w.syllables});
+  return{words:words,unknown:unknown,syllables:syll,stress:stress,
+    syllableOk:opts.syllables==null||syll===opts.syllables,
+    meterOk:!pattern||mism===0,mismatches:mism,
+    rhyme:words.length?words[words.length-1].rhyme:"",
+    rhymeOk:!opts.rhyme||(words.length&&words[words.length-1].rhyme===opts.rhyme),
+    ok:unknown.length===0&&(opts.syllables==null||syll===opts.syllables)&&(!pattern||mism===0)&&
+       (!opts.rhyme||(words.length&&words[words.length-1].rhyme===opts.rhyme))};
+}
+function scanMarks(stress){return stress.split("").map(function(c){return c==="1"?"´":"˘"}).join(" ")}
+/* ---------- UI ---------- */
+function $(id){return document.getElementById(id)}
+function opts(){return{meter:$("meter").value,syllables:parseInt($("syllables").value,10),
+  scheme:$("scheme").value,theme:$("theme").value||null,strict:$("strict").checked}}
+function drawScan(lines){
+  var cv=$("cv");if(!cv)return;var ctx=null;try{ctx=cv.getContext&&cv.getContext("2d")}catch(e){}
+  if(!ctx)return;ctx.clearRect(0,0,520,150);
+  lines.forEach(function(line,r){var y=26+r*32;
+    line.stress.split("").forEach(function(c,i){var x=30+i*38,h=c==="1"?22:10;
+      ctx.fillStyle=c==="1"?"#a78bfa":"#4c3a6e";ctx.fillRect(x,y+22-h,24,h)});
+    ctx.fillStyle="#bdb0d9";ctx.font="11px sans-serif";ctx.fillText("行 "+(r+1),2,y+18)});
+}
+function showLines(lines,metaHtml){
+  $("poem").innerHTML=lines.length?lines.map(function(l){
+    var t=l.text.charAt(0).toUpperCase()+l.text.slice(1);
+    return '<div class="line">'+t+'</div><div class="scan">'+scanMarks(l.stress)+
+      " &nbsp;·&nbsp; "+l.syllables+" 音節 · 韻腳 -"+(l.rhyme||"—")+"</div>"}).join("")
+    :'<p><small>此約束組合無解：試著換音節數（抑揚格常用偶數、抑抑揚格常用 3 的倍數）、放寬嚴格格律，或換韻腳。</small></p>';
+  $("meta").innerHTML=metaHtml||"";
+  drawScan(lines);
+}
+function refreshStats(o,rhyme){
+  $("stLex").textContent=LEXICON.length;
+  var c=countSolutions(Object.assign({},o,{rhyme:rhyme||null}));
+  $("stCount").textContent=c>=1e12?"≥10¹²":c.toLocaleString();
+}
+function genStanza(){
+  var o=opts(),r=solveStanza(o);refreshStats(o,null);
+  if(!r){showLines([]);$("stScore").textContent="無解";return}
+  $("stScore").textContent=r.score.toFixed(1);
+  showLines(r.lines,Object.keys(r.rhymeKeys).map(function(k){
+    return '<span class="tag">'+k+" 韻：-"+r.rhymeKeys[k]+"</span>"}).join("")+
+    '<span class="tag">韻式 '+r.scheme+'</span><span class="tag">格律 '+o.meter+" "+o.syllables+" 音節</span>"+
+    r.lines.map(function(l,i){return '<span class="tag">行'+(i+1)+" 模板 "+l.template.join(" ")+"</span>"}).join(""));
+}
+function genLine(){
+  var o=opts(),ti=parseInt($("template").value,10);
+  if(ti>=0)o.template=TEMPLATES[ti];
+  o.rhyme=$("rhyme").value||null;
+  var r=solveLine(o);refreshStats(o,o.rhyme);
+  if(!r){showLines([]);$("stScore").textContent="無解";return}
+  $("stScore").textContent=r.score.toFixed(1);
+  var v=validateLine(r.text,o);
+  showLines([r],'<span class="tag">模板 '+r.template.join(" ")+'</span>'+
+    '<span class="tag">文法組合數 '+grammarCount(r.template).toLocaleString()+'</span>'+
+    '<span class="tag">驗證 '+(v.ok?"✓ 全部約束滿足":"✗ "+JSON.stringify(v))+"</span>");
+}
+function init(){
+  TEMPLATES.forEach(function(t,i){var op=document.createElement("option");
+    op.value=i;op.textContent=t.join(" ");$("template").appendChild(op)});
+  rhymeKeys().slice(0,18).forEach(function(k){var op=document.createElement("option");
+    op.value=k;op.textContent="-"+k;$("rhyme").appendChild(op)});
+  $("syllables").oninput=function(){$("sylVal").textContent=this.value};
+  $("btnStanza").onclick=genStanza;$("btnLine").onclick=genLine;
+  genStanza();
+}
+if(typeof document!=="undefined"&&document.getElementById("poem"))init();
+window.__app={LEXICON:LEXICON,BY_POS:BY_POS,TEMPLATES:TEMPLATES,METERS:METERS,
+  meterPattern:meterPattern,grammarCount:grammarCount,expandGrammar:expandGrammar,
+  solveLine:solveLine,solveStanza:solveStanza,countSolutions:countSolutions,
+  validateLine:validateLine,rhymeKeys:rhymeKeys,scanMarks:scanMarks};
+</script></body></html>
